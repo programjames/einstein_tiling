@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """
 A four-coloring of the Einstein tiling.
 
@@ -6,12 +7,29 @@ Ref:
     https://cs.uwaterloo.ca/~csk/hat/
 """
 
+import sys, subprocess
+SAVE = '--save' in sys.argv
+if '--blender' in sys.argv:
+    cmd = ['blender', '--python-exit-code', '1', '--python-use-system-env', '--python', __file__]
+    print(cmd)
+    subprocess.check_call(cmd)
+    sys.exit()
+
+try:
+    import bpy
+except:
+    bpy = None
+
 import numpy as np
 import math
 from fractions import Fraction as F
 import matplotlib.pyplot as plt
 from matplotlib.path import Path
 from matplotlib.patches import Polygon, PathPatch, Arc
+try:
+    import pysat
+except:
+    print('note: to install pysat run: pip install python-sat --break-system-packages')
 from pysat.solvers import Glucose3
 
 class Qr3(object):
@@ -230,6 +248,7 @@ def circle(tiles, radius=25):
 
 def bezier(ax, x, y, dx, dy, scale=0.5):
     x, y, dx, dy = x.astype(float), y.astype(float), dx.astype(float), dy.astype(float)
+    curve = []
     for i in range(len(x)):
         path = Path([x[i], x[i] + scale * dx[i], y[i] + scale * dy[i], y[i]],
                     [Path.MOVETO, Path.CURVE4, Path.CURVE4, Path.CURVE4])
@@ -237,6 +256,10 @@ def bezier(ax, x, y, dx, dy, scale=0.5):
         patch2 = PathPatch(path, facecolor='none', edgecolor='black', lw=2)
         ax.add_patch(patch1)
         ax.add_patch(patch2)
+        #print(path.vertices)
+        for v in path.vertices:
+            curve.append(v)
+    return curve
 
 if __name__ == '__main__':
     H = bases(ONE, ONE)
@@ -257,15 +280,52 @@ if __name__ == '__main__':
     for i, tile in enumerate(tiles):
         poly = Polygon(tile.x, edgecolor='none', facecolor=colors[c[i]], lw=1)
         ax.add_patch(poly)
-        
-    plt.savefig('four-coloring.png', pad_inches=0, transparent=True, bbox_inches='tight', dpi=600)
+        if bpy:
+            path = poly.get_path()
+            verts = [[v[0], v[1], 0] for v in path.vertices]
+            faces = [list(range(len(verts)))]
+            mesh = bpy.data.meshes.new('tile.%s' % i)
+            mesh.from_pydata(verts, [], faces)
+            mesh.update()
+            obj = bpy.data.objects.new(mesh.name, mesh)
+            obj.show_wire = True
+            obj.color = list(colors[c[i]]) + [1]
+            bpy.context.collection.objects.link(obj)
+
+    if SAVE:
+        plt.savefig('four-coloring.png', pad_inches=0, transparent=True, bbox_inches='tight', dpi=600)
+    #plt.show()
     
     ROT90 = np.linalg.matrix_power(ROT30, 3)
+    bez_points = []
     for tile in tiles:
         i = np.random.choice(range(len(tile.x)), (2, len(tile.x)//2), replace=False)
         x = (tile.x[i] + np.roll(tile.x, 1, 0)[i]) / Qr3(2, 0)
         dx = (tile.x[i] - np.roll(tile.x, 1, 0)[i]) @ ROT90
-        bezier(ax, *x, *dx)
+        bez_points += bezier(ax, *x, *dx)
 
-    plt.savefig('celtic-knot.png', pad_inches=0, transparent=True, bbox_inches='tight', dpi=600)
+    if SAVE:
+        plt.savefig('celtic-knot.png', pad_inches=0, transparent=True, bbox_inches='tight', dpi=600)
     plt.show()
+
+    print(bez_points)
+    if bpy:
+        curve_data = bpy.data.curves.new(name='celtic-knot', type='CURVE')
+        curve_data.dimensions = '3D'
+        curve_data.bevel_depth = 0.03
+        curve_data.bevel_resolution = 4
+        curve_data.extrude = 0.25
+        spline = curve_data.splines.new('BEZIER')
+        spline.bezier_points.add(len(bez_points)-1)
+        for i,p in enumerate(spline.bezier_points):
+            x,y = bez_points[i]
+            p.co.x = x
+            p.co.y = y
+            p.co.z = i * 0.01
+            p.handle_right_type, p.handle_left_type = 'AUTO', 'AUTO'
+
+
+        curve_obj = bpy.data.objects.new(curve_data.name, curve_data)
+        curve_obj.data.bevel_resolution = 1
+        curve_obj.show_wire = True
+        bpy.context.collection.objects.link(curve_obj)
